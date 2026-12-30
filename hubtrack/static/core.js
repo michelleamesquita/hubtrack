@@ -8,6 +8,7 @@ const STRATEGIES = {
   between: ["Bridge (betweenness)", "The paper's alternative when a super-hub cannot be fixed. Connects regions of the network."],
   dependents: ["Most dependents", "Not from the paper. How many libraries in the project use this one, directly or not."],
   score: ["Severity (CVSS)", "Only the worst vulnerability score, ignoring the network."],
+  threat: ["Likely exploited (EPSS × reach)", "Not from the paper. The chance of being exploited in the next 30 days, times how many libraries the risk reaches."],
 };
 const AI = { llm: "LLMs and agents", model: "Models and training", serve: "Serving and operations", rag: "Vector search and RAG", other: "Other AI" };
 const CWE = {
@@ -107,7 +108,7 @@ function libMatch(n) {
 const inQueue = (n) => n.vulns.length && libMatch(n) && n.vulns.some(vulnMatch);
 const matches = (n) => (vulnFiltered() ? inQueue(n) : libMatch(n));
 /** Same order as rank() in network.py. */
-const byStrategy = (a, b) => b.malicious - a.malicious || b[strategy] - a[strategy] || b.dependents - a.dependents || b.score - a.score || a.name.localeCompare(b.name);
+const byStrategy = (a, b) => b.malicious - a.malicious || b.exploited - a.exploited || b[strategy] - a[strategy] || b.dependents - a.dependents || b.score - a.score || a.name.localeCompare(b.name);
 const queue = () => S.project.scan.nodes.filter(inQueue).sort(byStrategy);
 const risk = (n) => n.vulns.reduce((sum, v) => sum + RISK[v.level], 0);
 
@@ -144,7 +145,9 @@ function changePlan(ids) {
 const toggle = (id) => changePlan(S.plan.includes(id) ? S.plan.filter((i) => i !== id) : [...S.plan, id]);
 const planButton = (n, cls = "small") => button(S.plan.includes(n.id) ? "Remove" : "Add to plan", (e) => { e.stopPropagation(); toggle(n.id); }, cls, { "aria-label": `${S.plan.includes(n.id) ? "Remove from plan" : "Add to plan"}: ${n.name} ${n.version}` });
 
-const tags = (n) => [n.malicious && h("span", { class: "tag mal" }, "Malware"), n.removed && !n.malicious && h("span", { class: "tag mal" }, "Removed from PyPI"), n.ai && h("span", { class: "tag ai", title: AI[n.ai] }, "AI"), n.internal && h("span", { class: "tag", title: "Never looked up on PyPI or OSV" }, "Internal, not checked"), n.dev && h("span", { class: "tag" }, "dev")];
+const tags = (n) => [n.malicious && h("span", { class: "tag mal" }, "Malware"), n.exploited && h("span", { class: "tag mal", title: "In CISA's list of known exploited vulnerabilities (KEV)" }, "Exploited"), n.removed && !n.malicious && h("span", { class: "tag mal" }, "Removed from PyPI"), n.ai && h("span", { class: "tag ai", title: AI[n.ai] }, "AI"), n.internal && h("span", { class: "tag", title: "Never looked up on PyPI or OSV" }, "Internal, not checked"), n.dev && h("span", { class: "tag" }, "dev")];
+/** The published EPSS score (five decimals) as a percentage, or a dash when there is none. Same as percent() in threat.py. */
+const odds = (epss) => (epss === null || epss === undefined ? "-" : `${+(epss * 100).toFixed(3)}%`);
 const nextStep = (n) => n.malicious ? "Compromised, remove now" : !n.fix ? "No fix published" : blockers(n).length ? `Blocked by ${blockers(n)[0].name}${blockers(n).length > 1 ? ` and ${blockers(n).length - 1} more` : ""}` : `Upgrade to ${n.fix.version}${n.fix.prerelease ? " (pre-release)" : ""}`;
 /** Generated file -> the one people edit. Keep in step with EDIT in plan.py. */
 const EDIT = { "package-lock.json": "package.json", "npm-shrinkwrap.json": "package.json", "pubspec.lock": "pubspec.yaml", "Pipfile.lock": "Pipfile", "uv.lock": "pyproject.toml", "poetry.lock": "pyproject.toml", "pdm.lock": "pyproject.toml" };

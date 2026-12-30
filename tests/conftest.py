@@ -1,4 +1,6 @@
 """Fake network: in-memory PyPI and OSV, so the tests run offline."""
+import gzip
+import json
 import sys
 from pathlib import Path
 
@@ -22,7 +24,8 @@ def advisory(ident, package, events, ecosystem="PyPI", **extra):
 class FakeHttp:
     """`packages`: {name: {version: [requirements]}}. `advisories`: records in OSV format."""
 
-    def __init__(self, packages, advisories=(), npm=None):
+    def __init__(self, packages, advisories=(), npm=None, kev=(), epss=None):
+        self.kev, self.epss, self.files = kev, epss or {}, []
         self.npm = npm or {}  # {name: {version: {dependency: constraint}}}
         self.packages, self.advisories = packages, {a["id"]: a for a in advisories}
         self.fail = False
@@ -43,6 +46,13 @@ class FakeHttp:
         else:
             data = {"info": {"requires_dist": self.packages[name][version], "classifiers": []}}
         return trim(data) if trim else data
+
+    def get_file(self, url, *, key, max_age, parse):
+        self.files.append(url)
+        if "known_exploited" in url:
+            return parse(json.dumps({"vulnerabilities": [{"cveID": c} for c in self.kev]}).encode())
+        rows = "".join(f"{c},{p},0.5\n" for c, p in {"CVE-0000-0000": 0, **self.epss}.items())
+        return parse(gzip.compress(f"#model_version:x,score_date:y\ncve,epss,percentile\n{rows}".encode()))
 
     def post_json(self, url, payload):
         if self.fail:

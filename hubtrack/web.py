@@ -300,7 +300,7 @@ def create_app(data_dir: Path, *, local_only: bool = True, token: str | None = N
             raise Problem("year and limit must be numbers.") from None
         rows = plan.queue(data, by, args.get("ai") in ("1", "true"), year, level)
         return jsonify(total=len(rows), items=[{
-            "position": i, **{k: n[k] for k in ("id", "name", "version", "ecosystem", "direct", "malicious", "level", "score",
+            "position": i, **{k: n[k] for k in ("id", "name", "version", "ecosystem", "direct", "malicious", "exploited", "level", "score", "epss",
                                                 "dependents", "k_in", "k_out", "hub")},
             "betweenness": n["between"], "ai": n["ai"], "vulnerabilities": [v["id"] for v in n["vulns"]],
             "fix_version": n["fix"]["version"] if n["fix"] else None, "blocked_by": [b["name"] for b in (n["fix"] or {}).get("blocked", [])],

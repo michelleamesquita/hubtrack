@@ -63,6 +63,23 @@ class Http:
         self.save(key, data)
         return data
 
+    def get_file(self, url: str, *, key: str, max_age: float, parse):
+        """Cached GET of a whole file, stored as `parse` returns it. If the download fails, an older copy will do."""
+        hit = self.cached(key, max_age)
+        if hit is not None:
+            return hit
+        try:
+            response = self.session.get(url, timeout=TIMEOUT)
+            response.raise_for_status()
+            data = parse(response.content)
+        except Exception:
+            old = self.cached(key, None)
+            if old is None:
+                raise
+            return old
+        self.save(key, data)
+        return data
+
     def post_json(self, url: str, payload):
         response = self.session.post(url, json=payload, timeout=60)
         response.raise_for_status()

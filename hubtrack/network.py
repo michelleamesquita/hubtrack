@@ -62,6 +62,12 @@ def metrics(graph: nx.DiGraph) -> dict[str, dict]:
     return result
 
 
+def threat(vulns: list[dict], dependents: int) -> dict:
+    """`threat` is the highest EPSS times how many libraries the risk reaches, this one included, so a leaf is not zero."""
+    epss = max((v["epss"] for v in vulns if v.get("epss") is not None), default=None)
+    return {"exploited": any(v.get("kev") for v in vulns), "epss": epss, "threat": round((epss or 0) * (1 + dependents), 5)}
+
+
 def refresh(scan: dict) -> dict:
     """Scans saved before 0.5 counted the project as a dependent. Their edges are enough to redo the metrics."""
     if scan.get("metrics") != METRICS:
@@ -72,6 +78,9 @@ def refresh(scan: dict) -> dict:
         for node in scan["nodes"]:
             node.update(found[node["id"]])
         scan.update(metrics=METRICS, threshold=threshold(libraries(graph)))
+    for node in scan["nodes"]:  # scans saved before KEV and EPSS: unknown until the next scan
+        if "threat" not in node:
+            node.update(threat(node["vulns"], node["dependents"]))
     return scan
 
 
@@ -101,16 +110,18 @@ STRATEGIES = {
     "between": "Bridge (betweenness)",
     "dependents": "Most dependents",
     "score": "Severity (CVSS)",
+    "threat": "Likely exploited (EPSS × reach)",
 }
 DEFAULT = "hub"
 
 
 def rank(nodes: list[dict], strategy: str = DEFAULT) -> list[dict]:
-    """Orders vulnerable libraries. A compromised release (malware) always comes before any metric.
+    """Orders vulnerable libraries. A compromised release (malware) always comes before any metric,
+    and then what is known to be exploited (KEV).
     The paper does not say how to break ties, and k_in × k_out ties often at zero in a single project:
     here they go to the library with most dependents, then to the most severe."""
     return sorted(
-        nodes, key=lambda n: (not n["malicious"], -(n[strategy] or 0), -n["dependents"], -(n["score"] or 0), n["name"])
+        nodes, key=lambda n: (not n["malicious"], not n.get("exploited"), -(n[strategy] or 0), -n["dependents"], -(n["score"] or 0), n["name"])
     )
 
 

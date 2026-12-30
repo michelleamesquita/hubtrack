@@ -375,6 +375,77 @@ def test_default_order_is_the_papers_and_ties_go_to_most_dependents():
     assert [n["name"] for n in network.rank(nodes)] == ["bad", "hub", "leaf", "top"]
 
 
+def threats(cls=FakeHttp, **lists):
+    """`hub` is used and uses; `leaf` is alone. Both are vulnerable."""
+    events = [{"introduced": "0"}, {"fixed": "2"}]
+    http = cls({"app": {"1": ["hub==1"]}, "hub": {"1": ["low"], "2": []}, "low": {"1": []}, "leaf": {"1": [], "2": []}},
+               [advisory("GHSA-h", "hub", events, aliases=["CVE-2026-1"]), advisory("GHSA-l", "leaf", events, aliases=["CVE-2026-2"])], **lists)
+    data = scan({"requirements.txt": b"app==1\nleaf==1"}, http, "3.12")
+    return http, data, {n["name"]: n for n in data["nodes"]}
+
+
+def test_known_exploited_leaf_comes_before_a_hub_in_any_order():
+    _, data, nodes = threats()
+    assert [n["name"] for n in plan.queue(data)] == ["hub", "leaf"]
+    _, data, nodes = threats(kev=["CVE-2026-2"])
+    assert nodes["leaf"]["exploited"] and not nodes["hub"]["exploited"] and data["summary"]["exploited"] == 1
+    for strategy in network.STRATEGIES:
+        assert plan.queue(data, strategy)[0]["name"] == "leaf"
+    assert "known to be exploited" in plan.markdown(data, "x", ["PyPI/leaf@1"])
+
+
+def test_epss_order_weighs_the_dependents_and_leaves_the_default_alone():
+    _, data, nodes = threats(epss={"CVE-2026-1": 0.2, "CVE-2026-2": 0.3})
+    assert (nodes["hub"]["threat"], nodes["leaf"]["threat"]) == (0.4, 0.3)
+    assert [n["name"] for n in plan.queue(data, "threat")] == ["hub", "leaf"]
+    _, data, nodes = threats(epss={"CVE-2026-2": 0.9})
+    assert [n["name"] for n in plan.queue(data, "threat")] == ["leaf", "hub"] and nodes["hub"]["epss"] is None
+    assert [n["name"] for n in plan.queue(data)] == ["hub", "leaf"]
+
+
+@pytest.mark.parametrize("epss,want", [(0.99982, "99.982%"), (0.99999, "99.999%"), (0.2, "20%"), (0.02974, "2.974%"), (0.00001, "0.001%"), (0.0, "0%"), (1.0, "100%")])
+def test_epss_is_shown_as_published(epss, want):
+    from hubtrack.threat import percent
+    assert percent(epss) == want
+
+
+def test_threat_lists_are_optional_and_not_downloaded_for_nothing():
+    import requests
+
+    class Offline(FakeHttp):
+        def get_file(self, *args, **kwargs):
+            raise requests.ConnectionError()
+
+    _, data, _ = threats(cls=Offline)
+    assert any("KEV and EPSS" in w for w in data["warnings"]) and data["summary"]["vulnerable"] == 2
+    clean = FakeHttp({"x": {"1": []}})
+    scan({"requirements.txt": b"x==1"}, clean, "3.12")
+    assert not clean.files
+
+
+def test_downloaded_file_falls_back_to_the_last_copy():
+    import requests
+
+    from hubtrack.net import Http
+
+    http = Http()
+    http.save("k", [1])
+    http.session.get = lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError())
+    assert http.get_file("https://x.test", key="k", max_age=-1, parse=json.loads) == [1]
+    with pytest.raises(requests.ConnectionError):
+        http.get_file("https://x.test", key="other", max_age=-1, parse=json.loads)
+
+
+def test_scans_from_before_kev_and_epss_still_open():
+    data = threats()[1]
+    for n in data["nodes"]:
+        for key in ("exploited", "epss", "threat"):
+            n.pop(key)
+        for v in n["vulns"]:
+            v.pop("kev"), v.pop("epss")
+    assert [n["name"] for n in plan.queue(network.refresh(data), "threat")] == ["hub", "leaf"]
+
+
 def test_old_scans_get_the_new_metrics():
     data = scan({"requirements.txt": b"requests==2.22"}, chain(), "3.12")
     want = json.loads(json.dumps(data))

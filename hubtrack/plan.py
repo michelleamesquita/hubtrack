@@ -8,6 +8,7 @@ import re
 from packaging.utils import canonicalize_name
 
 from .network import DEFAULT, rank
+from .threat import percent
 
 
 def pick(scan: dict, ids: list[str]) -> list[dict]:
@@ -124,8 +125,10 @@ def markdown(scan: dict, name: str, ids: list[str]) -> str:
         for v in node["vulns"]:
             score = f", CVSS {v['score']}" if v["score"] else ""
             cwes = f", {', '.join(v['cwes'])}" if v["cwes"] else ""
+            threat = ", known to be exploited" if v.get("kev") else ""
+            threat += f", EPSS {percent(v['epss'])}" if v.get("epss") is not None else ""
             text = re.sub(r"[\r\n`<>|]", " ", v["summary"])
-            out.append(f"  - [{v['id']}](https://osv.dev/vulnerability/{v['osv']}) ({'unrated' if v['level'] == 'unknown' else v['level']}{score}{cwes}) {text}")
+            out.append(f"  - [{v['id']}](https://osv.dev/vulnerability/{v['osv']}) ({'unrated' if v['level'] == 'unknown' else v['level']}{score}{threat}{cwes}) {text}")
         if fix and fix["remaining"]:
             out.append(f"- Still open after the upgrade: {', '.join(fix['remaining'])}")
         out.append("")

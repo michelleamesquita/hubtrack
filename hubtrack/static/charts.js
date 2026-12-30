@@ -1,6 +1,6 @@
 "use strict";
 // At most one of the orders outside the paper's comparison is drawn at a time, so they share a color.
-const SERIES = { hub: "--s1", combined: "--s3", acquaintance: "--s4", random: "--s0", dependents: "--s2", between: "--s2", score: "--s2" };
+const SERIES = { hub: "--s1", combined: "--s3", acquaintance: "--s4", random: "--s0", dependents: "--s2", between: "--s2", score: "--s2", threat: "--s2" };
 const svg = (tag, attrs, ...kids) => {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
   Object.entries(attrs || {}).forEach(([k, v]) => node.setAttribute(k, v));

@@ -75,6 +75,8 @@ SCAN_FIELDS = dict(
     project=_with(WHOLE, "Number of an existing project that should receive this scan, instead of creating a new one."),
 )
 
+EXPLOITED = _with(FLAG, "Has a vulnerability known to be exploited (CISA KEV)")
+EPSS = {"type": "number", "nullable": True, "description": "Probability of exploitation in the next 30 days, from 0 to 1. Null when there is no score"}
 SCHEMAS = {
     "Error": _object(["error"], error=TEXT),
     "Started": _object(["job"], job=_with(TEXT, "Use it in GET /jobs/{job}")),
@@ -83,23 +85,23 @@ SCHEMAS = {
     "Source": {**_object(["provider", "server", "path"], provider=TEXT, server=TEXT, path=TEXT, ref=MAYBE_TEXT), "nullable": True, "description": "Where the project came from. Null for uploads."},
     "Summary": _object(["libs", "vulnerable", "exposed", "vulns", "levels"], libs=WHOLE, vulnerable=WHOLE,
                        exposed=_with(WHOLE, "Libraries that are vulnerable or depend on one that is"), vulns=WHOLE,
-                       levels=_object(LEVELS, **{level: WHOLE for level in LEVELS}), malicious=WHOLE,
+                       levels=_object(LEVELS, **{level: WHOLE for level in LEVELS}), malicious=WHOLE, exploited=_with(WHOLE, "Libraries with a vulnerability known to be exploited"),
                        removed=_with(WHOLE, "Pinned versions that disappeared from PyPI"), internal=_with(WHOLE, "Internal libraries, never looked up"),
                        ai=WHOLE, ai_vulnerable=WHOLE),
     "ProjectItem": _object(["id", "name", "created", "summary", "source"], id=WHOLE, name=TEXT, created=_with(NUMBER, "Unix time of the last scan"), summary=_ref("Summary"), source=_ref("Source")),
     "Vulnerability": _object(["id", "osv", "aliases", "level", "cwes", "published", "fixed"], id=_with(TEXT, "CVE when there is one"), osv=TEXT, aliases=_array(TEXT), summary=TEXT,
-                             level={"type": "string", "enum": LEVELS}, score={"type": "number", "nullable": True}, malicious=FLAG, cwes=_array(TEXT), published=TEXT, fixed=MAYBE_TEXT),
+                             level={"type": "string", "enum": LEVELS}, score={"type": "number", "nullable": True}, malicious=FLAG, kev=_with(FLAG, "In CISA's list of known exploited vulnerabilities"), epss=EPSS, cwes=_array(TEXT), published=TEXT, fixed=MAYBE_TEXT),
     "Library": _object(["id", "name", "version", "ecosystem", "direct", "dependents", "k_in", "k_out", "vulns"], id=TEXT, name=TEXT, version=TEXT, ecosystem=TEXT,
                        exact=_with(FLAG, "False when the version was estimated"), dev=FLAG, direct=FLAG, internal=FLAG, malicious=FLAG, removed=FLAG,
                        dependents=_with(WHOLE, "Libraries that use this one, directly or not"), k_in=_with(WHOLE, "Direct dependencies"), k_out=_with(WHOLE, "Direct dependents. The project itself does not count"),
-                       hub=_with(WHOLE, "k_in × k_out"), between=NUMBER, community={"type": "integer", "nullable": True}, ai=MAYBE_TEXT, level=MAYBE_TEXT, score=NUMBER,
+                       hub=_with(WHOLE, "k_in × k_out"), between=NUMBER, community={"type": "integer", "nullable": True}, ai=MAYBE_TEXT, level=MAYBE_TEXT, score=NUMBER, exploited=EXPLOITED, epss=EPSS, threat=_with(NUMBER, "epss × (1 + dependents)"),
                        vulns=_array(_ref("Vulnerability")), fix={"type": "object", "nullable": True, "description": "Suggested version, what remains after it, and what blocks it"}),
     "Project": _object(["id", "name", "plan", "scan", "source"], id=WHOLE, name=TEXT, python=MAYBE_TEXT, source=_ref("Source"), plan=_with(_array(TEXT), "Library ids, in execution order"),
                        scan=_object(["created", "nodes", "edges", "summary", "warnings"], created=TEXT, python=TEXT, summary=_ref("Summary"), nodes=_array(_ref("Library")),
                                     edges=_with(_array(_array(TEXT)), "[library, who uses it, constraint]: the direction in which risk spreads"),
                                     warnings=_array(TEXT), manifests=_array({"type": "object"}), communities=_array({"type": "object"}), threshold={"type": "number", "nullable": True})),
     "QueueItem": _object(["position", "id", "name", "version", "dependents", "vulnerabilities", "fix_version", "advice"], position=WHOLE, id=TEXT, name=TEXT, version=TEXT, ecosystem=TEXT, direct=FLAG,
-                         malicious=FLAG, level=TEXT, score=NUMBER, dependents=WHOLE, k_in=WHOLE, k_out=WHOLE, hub=WHOLE, betweenness=NUMBER, ai=MAYBE_TEXT, vulnerabilities=_array(TEXT),
+                         malicious=FLAG, exploited=EXPLOITED, epss=EPSS, level=TEXT, score=NUMBER, dependents=WHOLE, k_in=WHOLE, k_out=WHOLE, hub=WHOLE, betweenness=NUMBER, ai=MAYBE_TEXT, vulnerabilities=_array(TEXT),
                          fix_version=MAYBE_TEXT, blocked_by=_array(TEXT), advice=TEXT),
     "Settings": _object(["version", "pythons", "internal", "servers"], version=TEXT, python=TEXT, pythons=_array(TEXT), internal=_with(_array(TEXT), "Editable patterns"),
                         internal_from_environment=_with(_array(TEXT), "Patterns from HUBTRACK_INTERNAL"), cloud_tokens=_object(github=FLAG, gitlab=FLAG),

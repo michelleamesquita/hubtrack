@@ -19,6 +19,7 @@ from .npm import Npm
 from .osv import LEVELS, OSV, ScanFailure, group
 from .pypi import API as PYPI
 from .pypi import PyPI
+from .threat import Threats
 from .versions import allows, compare, highest, jump, prerelease
 
 FIX_ROUNDS = 5
@@ -48,6 +49,13 @@ def _scan(files: dict[str, bytes], http: Http, python: str | None, progress, int
     progress(f"Querying OSV: {len(libs)} libraries")
     found = _lookup(osv, [(b.ecosystem, b.name, b.version) for b in libs])
     vulns = {b.id: v for b, v in zip(libs, found) if v}
+
+    if vulns:
+        progress("Checking which vulnerabilities are being exploited")
+        threats = Threats(http)
+        threats.mark([v for groups in vulns.values() for v in groups])
+        if threats.missing:
+            project.warn(f"Could not download {' and '.join(threats.missing)}, so the order does not take {'it' if len(threats.missing) == 1 else 'them'} into account.")
 
     progress(f"Looking for fixed versions of {len(vulns)} libraries")
     fixes = _suggest(project, vulns, osv, pypi, npm)
@@ -245,6 +253,7 @@ def _assemble(project: Project, vulns, fixes, pypi: PyPI) -> dict:
             "internal": pypi.internal(lib.ecosystem, lib.name),
             "level": max((v["level"] for v in found), key=LEVELS.index, default=None),
             "score": max((v["score"] or 0 for v in found), default=0),
+            **network.threat(found, stats[node]["dependents"]),
             "vulns": found, "fix": fix, "action": action,
         })
     nodes.sort(key=lambda n: n["name"])
@@ -276,6 +285,7 @@ def _assemble(project: Project, vulns, fixes, pypi: PyPI) -> dict:
             "libs": len(nodes), "vulnerable": len(vulnerable), "exposed": len(affected),
             "vulns": sum(levels.values()), "levels": levels,
             "malicious": sum(n["malicious"] for n in nodes),
+            "exploited": sum(n["exploited"] for n in nodes),
             "removed": sum(n["removed"] for n in nodes),
             "internal": sum(n["internal"] for n in nodes),
             "ai": sum(1 for n in nodes if n["ai"]),

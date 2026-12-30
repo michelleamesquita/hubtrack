@@ -24,6 +24,7 @@ from .net import Http
 from .network import DEFAULT, STRATEGIES
 from .osv import LEVELS, ScanFailure
 from .scanner import scan
+from .threat import percent
 
 HOME = Path(os.environ.get("HUBTRACK_HOME", Path.home() / ".hubtrack"))
 
@@ -69,13 +70,14 @@ def cmd_scan(args) -> int:
     order = plan.queue(data, args.by, args.ai, args.year)
     if order:
         print(f"\nFix first ({STRATEGIES[args.by]}):")
-        print(f"{'#':>3}  {'library':<38} {'dependents':>11} {'kin×kout':>8} {'CVSS':>5}  fix version")
+        print(f"{'#':>3}  {'library':<38} {'dependents':>11} {'kin×kout':>8} {'CVSS':>5} {'EPSS':>8}  fix version")
         for i, n in enumerate(order[: args.top], 1):
             fix = n["fix"]["version"] if n["fix"] else "no fix"
             if n["fix"] and n["fix"]["blocked"]:
                 fix += f" (blocked by {', '.join(b['name'] for b in n['fix']['blocked'])})"
-            label = f"{n['name']} {n['version']}" + (" [MALWARE]" if n["malicious"] else "")
-            print(f"{i:>3}  {label:<38} {n['dependents']:>11} {n['hub']:>8} {n['score'] or '-':>5}  {fix}")
+            label = f"{n['name']} {n['version']}" + (" [MALWARE]" if n["malicious"] else " [EXPLOITED]" if n["exploited"] else "")
+            epss = "-" if n["epss"] is None else percent(n["epss"])
+            print(f"{i:>3}  {label:<38} {n['dependents']:>11} {n['hub']:>8} {n['score'] or '-':>5} {epss:>8}  {fix}")
     if args.fail_on:
         limit = LEVELS.index(args.fail_on)
         bad = sum(count for level, count in s["levels"].items()

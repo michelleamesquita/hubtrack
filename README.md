@@ -179,6 +179,14 @@ Edges point the way risk spreads, from a library to whoever uses it, like `DG_sp
 | Bridge | betweenness, the paper's alternative when a super-hub cannot be fixed |
 | Most dependents | libraries in the project that use this one, directly or not. Not from the paper |
 | Severity | highest CVSS |
+| Likely exploited | highest EPSS × (1 + total dependents). Not from the paper |
+
+Two lists say how dangerous a vulnerability is in practice. Neither replaces the paper's order, which is still the default.
+
+- [KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog), from CISA: already exploited. These libraries come right after malware, in any order.
+- [EPSS](https://www.first.org/epss/), from FIRST: the chance of being exploited in the next 30 days. The total counts the library itself, so one that nobody depends on is not zero. Without a score, it goes after the ones that have one.
+
+Both are downloaded whole, at most once a day, and matched on your computer, so they never learn what your project uses. If a download fails, the last copy is used, or the scan finishes with a note. They only cover vulnerabilities with a CVE, and they do not say whether your code reaches the vulnerable part.
 
 A compromised release (malware) always comes first, in any order. It is recognized by a `MAL-` id or by CWE-506. A pinned version that disappeared from PyPI raises its own alert and fails `--fail-on`, because removal often comes before the OSV record.
 
@@ -189,7 +197,7 @@ A compromised release (malware) always comes first, in any order. It is recogniz
 ### Differences from the paper
 
 - `k_in × k_out` is zero for libraries that use no other or that no other uses, which are many of the vulnerable ones in a project. The paper does not define ties; here they go to the library with most dependents, then to the most severe.
-- The paper can immunize any library. Here only vulnerable ones enter the queue, and compromised releases always come first.
+- The paper can immunize any library. Here only vulnerable ones enter the queue, and compromised releases always come first, followed by the ones known to be exploited.
 - A project's graph has almost no cycles, and there pure SIS always dies out. Here an unfixed vulnerable library is a permanent source until it is upgraded.
 - Insights compares the paper's four strategies (optimal, random, combined and acquaintance) with the other orders. A fixed library leaves the network, as in the paper, or optionally just stops being a source.
 - Because of these differences, the percentages in Insights are not comparable with the 80 to 90% reduction in the paper, measured on the whole Python ecosystem.
@@ -214,7 +222,7 @@ hubtrack scan . --fail-on high --json out.json # exit code 1 if anything is high
 - `yarn.lock` and `pnpm-lock.yaml` must become an SBOM first (`npx @cyclonedx/cdxgen -o bom.json`).
 - `pubspec.lock` does not say which package requires which, so a Flutter or Dart project has no links between libraries and no blocked upgrades.
 - SBOMs from dotnet-CycloneDX can look flat: `-rs` links the root to almost every package, and the internal projects that `-ipr` adds have no purl, so they are skipped.
-- `HUBTRACK_OSV_URL` points to an internal OSV mirror, and `HUBTRACK_HOME` changes the data folder.
+- `HUBTRACK_OSV_URL` points to an internal OSV mirror, `HUBTRACK_KEV_URL` and `HUBTRACK_EPSS_URL` to copies of those two files, and `HUBTRACK_HOME` changes the data folder.
 
 ## Tests
 
