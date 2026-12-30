@@ -17,7 +17,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from . import __version__, internal, network, plan, sis, sources
-from .importers import is_manifest, read_zip
+from .importers import declared_name, is_manifest, read_zip
 from .model import ROOT, ImportFailure
 from .net import Http
 from .openapi import document
@@ -228,7 +228,7 @@ def create_app(data_dir: Path, *, local_only: bool = True, token: str | None = N
                     fallback = fallback or Path(path).stem
                 elif is_manifest(path) or path.lower().endswith(".json"):
                     files[path] = item.read()
-                    fallback = fallback or (path.split("/")[0] if "/" in path else Path(path).stem)
+                    fallback = fallback or (path.split("/")[0] if "/" in path else declared_name(path, files[path]) or Path(path).stem)
         except ImportFailure as exc:
             raise Problem(str(exc)) from exc
         if not files:

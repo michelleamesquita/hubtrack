@@ -53,6 +53,20 @@ def compare(ecosystem: str, a: str, b: str) -> int:
     return (left > right) - (left < right)
 
 
+def prerelease(ecosystem: str, version: str) -> bool:
+    """Alpha, beta, release candidate and the like."""
+    if ecosystem == "PyPI":
+        try:
+            return Version(version).is_prerelease
+        except InvalidVersion:
+            return False
+    if ecosystem in ("npm", "NuGet", "Pub", "crates.io", "Hex"):  # semver: anything after a hyphen
+        return "-" in version.split("+")[0]
+    if ecosystem == "Go":  # pseudo-versions such as v0.0.0-20220314234659-1baeb1ce4c0b are plain commits
+        version = re.sub(r"[-.]\d{14}-[0-9a-f]{12}", "", version)
+    return any(token in _PRE for token in re.findall(r"[a-z]+", version.lower().lstrip("v").split("+")[0]))
+
+
 def highest(ecosystem: str, versions) -> str | None:
     best = None
     for version in versions:

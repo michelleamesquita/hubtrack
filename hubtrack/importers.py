@@ -52,6 +52,7 @@ HINTS = {
     "build.gradle.kts": "for Gradle, generate a CycloneDX SBOM (JSON) and import the file.",
     "go.mod": "for Go, generate an SBOM with `npx @cyclonedx/cdxgen -o bom.json`.",
     "Cargo.lock": "for Rust, generate an SBOM with `npx @cyclonedx/cdxgen -o bom.json`.",
+    "pubspec.yaml": "no pubspec.lock next to it. Run `dart pub get` (or `flutter pub get`) and import again.",
     "setup.py": "setup.py is not read because that would require running its code. Use requirements.txt or pyproject.toml.",
 }
 
@@ -69,7 +70,7 @@ def is_manifest(path: str) -> bool:
     base = posixpath.basename(path)
     return (
         base in PYTHON_PRIORITY or _is_requirements(base) or _is_sbom_name(base)
-        or base in ("package-lock.json", "npm-shrinkwrap.json", "Pipfile") or base in HINTS
+        or base in ("package-lock.json", "npm-shrinkwrap.json", "Pipfile", "pubspec.lock") or base in HINTS
     )
 
 
@@ -491,6 +492,39 @@ def _npm_v1(project: Project, path: str, data: dict, files) -> int:
     return count
 
 
+# ------------------------------------------------------------------ Dart and Flutter
+def import_pubspec(project: Project, path: str, files) -> int:
+    """pubspec.lock is YAML that pub always writes in the same shape: two spaces per level, one scalar per line."""
+    packages: dict[str, dict] = {}
+    section = current = None
+    for line in decode(files[path]).splitlines():
+        match = re.fullmatch(r"( *)([^\s#][^:]*):(?: +(.*))?", line.rstrip())
+        if not match:
+            continue
+        depth, key, value = len(match.group(1)), match.group(2).strip("\"'"), (match.group(3) or "").strip("\"'")
+        if depth == 0:
+            section = key
+        elif section == "packages" and depth == 2:
+            current = packages.setdefault(key, {})
+        elif section == "packages" and depth == 4 and current is not None:
+            current[key] = value
+    count = skipped = 0
+    for name, info in packages.items():
+        if info.get("source") != "hosted" or not info.get("version"):
+            skipped += 1  # Flutter SDK, git or a local folder
+            continue
+        kind = info.get("dependency", "")
+        lib = project.add_lib(Lib("Pub", name, info["version"], dev=kind == "direct dev", files={path}))
+        if kind.startswith("direct"):
+            project.add_dep(ROOT, lib.id)
+        count += 1
+    if skipped:
+        project.warn(f"{path}: {skipped} packages from the SDK, git or a local folder were skipped.")
+    if count:
+        project.warn(f"{path}: pubspec.lock does not say which package requires which, so the graph has no links between libraries.")
+    return count
+
+
 # ------------------------------------------------------------------ CycloneDX
 def parse_purl(purl: str) -> tuple[str, str, str] | None:
     match = re.fullmatch(r"pkg:([\w.+-]+)/([^@?#]+)@([^?#]+)(?:[?#].*)?", purl or "")
@@ -543,6 +577,24 @@ def import_cyclonedx(project: Project, path: str, data: dict) -> int:
     return len(set(refs.values()))
 
 
+# ------------------------------------------------------------------ project name
+def declared_name(path: str, blob: bytes) -> str:
+    """The name written inside an npm lockfile or a CycloneDX SBOM, or "" if there is none."""
+    if not path.lower().endswith(".json"):
+        return ""
+    try:
+        data = json.loads(decode(blob))
+        if data.get("bomFormat") == "CycloneDX":
+            name = data["metadata"]["component"]["name"]
+        elif posixpath.basename(path) in ("package-lock.json", "npm-shrinkwrap.json"):
+            name = data["name"]
+        else:
+            return ""
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    return name.strip()[:80] if isinstance(name, str) else ""
+
+
 # ------------------------------------------------------------------ entry point
 def build_project(files: dict[str, bytes], pypi: PyPI, progress=lambda text: None) -> Project:
     files = {posixpath.normpath(p.replace("\\", "/").lstrip("/")): b for p, b in files.items()}
@@ -586,6 +638,10 @@ def build_project(files: dict[str, bytes], pypi: PyPI, progress=lambda text: Non
         if lock:
             run(lock, "npm lockfile", lambda: import_npm(project, lock, files))
 
+        pub = names.get("pubspec.lock")
+        if pub:
+            run(pub, "pub lockfile", lambda: import_pubspec(project, pub, files))
+
         chosen = None
         for kind in PYTHON_PRIORITY:
             options = [p for b, p in names.items() if (_is_requirements(b) if kind == "requirements" else b == kind)]
@@ -618,13 +674,13 @@ def build_project(files: dict[str, bytes], pypi: PyPI, progress=lambda text: Non
                 chosen = options[0]
 
         for base, hint in HINTS.items():
-            if base in names and not (base == "package.json" and lock) and not (base == "setup.py" and chosen):
+            if base in names and not (base == "package.json" and lock) and not (base == "pubspec.yaml" and pub) and not (base == "setup.py" and chosen):
                 project.warn(f"{names[base]}: {hint}")
 
     if not found:
         detail = " ".join(project.warnings[:3])
         raise ImportFailure(
             "No dependencies found to analyze. " + (detail or
-            "Upload requirements.txt, pyproject.toml, a lockfile (uv, Poetry, PDM, Pipenv, npm) or a CycloneDX SBOM in JSON.")
+            "Upload requirements.txt, pyproject.toml, a lockfile (uv, Poetry, PDM, Pipenv, npm, pub) or a CycloneDX SBOM in JSON.")
         )
     return project

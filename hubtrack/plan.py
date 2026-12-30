@@ -51,7 +51,30 @@ def command(node: dict, kinds: set[str]) -> str | None:
     return f'pip install "{name}=={version}"'
 
 
+# Generated file -> the one people edit. Keep in step with EDIT in static/core.js.
+EDIT = {"package-lock.json": "package.json", "npm-shrinkwrap.json": "package.json", "pubspec.lock": "pubspec.yaml", "Pipfile.lock": "Pipfile",
+        "uv.lock": "pyproject.toml", "poetry.lock": "pyproject.toml", "pdm.lock": "pyproject.toml"}
+
+
+def where(node: dict) -> str:
+    """Files to change to upgrade a direct dependency."""
+    names = []
+    for path in node["files"]:
+        folder, base = posixpath.split(path)
+        if base in EDIT:
+            names.append(posixpath.join(folder, EDIT[base]))
+        else:
+            names.append(f"the project that generated {path}" if base.lower().endswith(".json") else path)
+    return ", ".join(dict.fromkeys(names)) or "your manifest"
+
+
 def advice(node: dict, chosen: set[str]) -> str:
+    fix = node["fix"]
+    note = f" {fix['version']} is a pre-release: test it before using it in production." if fix and fix.get("prerelease") else ""
+    return _advice(node, chosen) + note
+
+
+def _advice(node: dict, chosen: set[str]) -> str:
     fix = node["fix"]
     if any(v["malicious"] for v in node["vulns"]):
         clean = f" Then upgrade to {fix['version']}." if fix else " No clean version to suggest."
@@ -63,11 +86,13 @@ def advice(node: dict, chosen: set[str]) -> str:
     if stuck:
         parts = []
         for b in stuck:
-            unlock = f"; {b['name']} {b['unlock']} resolves it" if b["unlock"] else ""
+            unlock = f"; {b['name']} {b['unlock']} resolves it" if b["unlock"] else f"; no stable version of {b['name']} accepts the fix yet" if b.get("checked") else ""
             parts.append(f"{b['name']} {b['version']} requires {b['spec']}{unlock}")
         return "Blocked: " + "; ".join(parts) + "."
     if node["direct"]:
-        return f"Upgrade to {fix['version']} in {', '.join(node['files']) or 'your manifest'}."
+        return f"Upgrade to {fix['version']} in {where(node)}."
+    if node["ecosystem"] == "Pub":  # pubspec.lock has no constraints to check
+        return f"Transitive: run `dart pub upgrade {node['name']}` and check that it reaches {fix['version']}."
     return f"Transitive: pin {fix['version']}. Every parent accepts it."
 
 

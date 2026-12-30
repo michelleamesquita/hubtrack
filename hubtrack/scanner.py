@@ -15,10 +15,11 @@ from .importers import build_project
 from .internal import Internal
 from .model import ROOT, Project
 from .net import Http
+from .npm import Npm
 from .osv import LEVELS, OSV, ScanFailure, group
 from .pypi import API as PYPI
 from .pypi import PyPI
-from .versions import allows, compare, highest, jump
+from .versions import allows, compare, highest, jump, prerelease
 
 FIX_ROUNDS = 5
 
@@ -36,6 +37,7 @@ def scan(files: dict[str, bytes], http: Http, python: str | None = None, progres
 def _scan(files: dict[str, bytes], http: Http, python: str | None, progress, internal: Internal) -> dict:
     pypi = PyPI(http, python, internal)
     osv = OSV(http)
+    npm = Npm(http, internal)
     project = build_project(files, pypi, progress)
     _fill_missing_specs(project, pypi)
 
@@ -48,8 +50,10 @@ def _scan(files: dict[str, bytes], http: Http, python: str | None, progress, int
     vulns = {b.id: v for b, v in zip(libs, found) if v}
 
     progress(f"Looking for fixed versions of {len(vulns)} libraries")
-    fixes = _suggest(project, vulns, osv, pypi)
-    _explain_blocks(project, fixes, pypi)
+    fixes = _suggest(project, vulns, osv, pypi, npm)
+    _explain_blocks(project, fixes, pypi, npm)
+    if npm.down:
+        project.warn("Could not reach the npm registry, so some stable versions and the versions that unblock some upgrades are missing.")
 
     progress("Computing network metrics")
     return _assemble(project, vulns, fixes, pypi)
@@ -65,13 +69,13 @@ def _lookup(osv: OSV, packages: list[tuple[str, str, str]]) -> list[list[dict]]:
 
 
 # ------------------------------------------------------------------ fixes
-def _suggest(project: Project, vulns: dict[str, list[dict]], osv: OSV, pypi: PyPI) -> dict[str, dict]:
+def _suggest(project: Project, vulns: dict[str, list[dict]], osv: OSV, pypi: PyPI, npm: Npm) -> dict[str, dict]:
     """Lowest version that resolves everything fixable, checked against OSV again."""
     fixes: dict[str, dict] = {}
     pending = {}
     for node, groups in vulns.items():
         lib = project.libs[node]
-        version = _next_try(lib, lib.version, groups, pypi)
+        version = _next_try(lib, lib.version, groups, pypi, npm)
         if version:
             pending[node] = version
 
@@ -84,7 +88,7 @@ def _suggest(project: Project, vulns: dict[str, list[dict]], osv: OSV, pypi: PyP
         for node, left in zip(nodes, again):
             lib, version = project.libs[node], pending[node]
             fixes[node] = {"version": version, "remaining": [g["id"] for g in left]}
-            better = _next_try(lib, version, left, pypi)
+            better = _next_try(lib, version, left, pypi, npm)
             if better:
                 nxt[node] = better
             elif any(g["malicious"] for g in left):
@@ -93,6 +97,7 @@ def _suggest(project: Project, vulns: dict[str, list[dict]], osv: OSV, pypi: PyP
 
     for node, fix in fixes.items():
         lib = project.libs[node]
+        fix["prerelease"] = prerelease(lib.ecosystem, fix["version"])
         fix["jump"] = jump(lib.ecosystem, lib.version, fix["version"])
         if lib.ecosystem == "PyPI":
             need = pypi.index(lib.name).get(fix["version"], {}).get("python")
@@ -100,15 +105,15 @@ def _suggest(project: Project, vulns: dict[str, list[dict]], osv: OSV, pypi: PyP
     return fixes
 
 
-def _next_try(lib, version: str, groups: list[dict], pypi: PyPI) -> str | None:
+def _next_try(lib, version: str, groups: list[dict], pypi: PyPI, npm: Npm) -> str | None:
     """Lowest published version that satisfies every record offering a way out."""
     options = []
     for g in groups:
         if g["fixed"] and compare(lib.ecosystem, g["fixed"], version) > 0:
-            options.append(_published(lib.ecosystem, lib.name, g["fixed"], pypi))
+            options.append(_published(lib.ecosystem, lib.name, g["fixed"], pypi, npm))
         elif lib.ecosystem == "PyPI" and (g["after"] or g["malicious"]):
             # Only the last affected version is known (or this one was compromised): try the next.
-            options.append(_published(lib.ecosystem, lib.name, g["after"] or version, pypi, above=True))
+            options.append(_published(lib.ecosystem, lib.name, g["after"] or version, pypi, npm, above=True))
     best = highest(lib.ecosystem, options)
     return best if best and compare(lib.ecosystem, best, version) > 0 else None
 
@@ -120,8 +125,10 @@ def _python_ok(spec: str, python: str) -> bool:
         return True
 
 
-def _published(ecosystem: str, name: str, need: str, pypi: PyPI, above: bool = False) -> str | None:
-    """On PyPI, the lowest stable version >= need that exists and was not yanked."""
+def _published(ecosystem: str, name: str, need: str, pypi: PyPI, npm: Npm, above: bool = False) -> str | None:
+    """On PyPI, the lowest stable version >= need that exists and was not yanked. On npm, the same when `need` is a pre-release."""
+    if ecosystem == "npm" and prerelease("npm", need):
+        return npm.stable(name, need) or need
     if ecosystem != "PyPI":
         return need
     options = [
@@ -163,7 +170,7 @@ def _fill_missing_specs(project: Project, pypi: PyPI) -> None:
         )
 
 
-def _explain_blocks(project: Project, fixes: dict[str, dict], pypi: PyPI) -> None:
+def _explain_blocks(project: Project, fixes: dict[str, dict], pypi: PyPI, npm: Npm) -> None:
     """Who blocks the upgrade, and whether upgrading that parent unblocks it."""
     for node, fix in fixes.items():
         lib = project.libs[node]
@@ -175,7 +182,7 @@ def _explain_blocks(project: Project, fixes: dict[str, dict], pypi: PyPI) -> Non
                 continue
             owner = project.libs[parent]
             entry = {"id": parent, "name": owner.name, "version": owner.version, "spec": spec,
-                     "unlock": None, "own_fix": False}
+                     "unlock": None, "own_fix": False, "checked": owner.ecosystem == "PyPI"}
             if owner.ecosystem == "PyPI":
                 own = fixes.get(parent)
                 if own and _accepts(pypi, owner.name, own["version"], lib.name, fix["version"]):
@@ -184,6 +191,13 @@ def _explain_blocks(project: Project, fixes: dict[str, dict], pypi: PyPI) -> Non
                     latest = pypi.latest(owner.name)
                     if latest and _accepts(pypi, owner.name, latest, lib.name, fix["version"]):
                         entry["unlock"] = latest
+            elif owner.ecosystem == "npm":
+                own = fixes.get(parent)
+                if own and npm.accepts(owner.name, own["version"], lib.name, fix["version"]):
+                    entry.update(unlock=own["version"], own_fix=True)
+                else:
+                    entry["unlock"] = npm.unlock(owner.name, owner.version, lib.name, fix["version"])
+                entry["checked"] = bool(npm.index(owner.name)) and not npm.down
             fix["blocked"].append(entry)
 
 

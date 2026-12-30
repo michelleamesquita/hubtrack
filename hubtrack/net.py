@@ -47,13 +47,13 @@ class Http:
             )
             self._db.commit()
 
-    def get_json(self, url: str, *, key: str | None = None, max_age: float | None = None, trim=None):
+    def get_json(self, url: str, *, key: str | None = None, max_age: float | None = None, trim=None, headers=None):
         """Cached GET. Returns None on 404. `trim` shrinks the response before it is stored."""
         key = key or url
         hit = self.cached(key, max_age)
         if hit is not None:
             return hit
-        response = self.session.get(url, timeout=TIMEOUT)
+        response = self.session.get(url, timeout=TIMEOUT, headers=headers)
         if response.status_code == 404:
             return None
         response.raise_for_status()

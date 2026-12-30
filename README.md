@@ -114,7 +114,7 @@ python packaging/build.py app             # the desktop app, in a .dmg: only on 
 
 | Source | Transitive versions |
 |---|---|
-| `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `package-lock.json` | exact |
+| `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `package-lock.json`, `pubspec.lock` | exact |
 | CycloneDX SBOM in JSON (Maven, Gradle, Go, .NET, Rust...) | exact |
 | `requirements.txt`, `pyproject.toml`, `setup.cfg` | estimated: what pip would install today |
 
@@ -124,7 +124,7 @@ Folders, `.zip`, loose files or a GitHub or GitLab repository. For Java:
 mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom   # then import target/bom.json
 ```
 
-Nothing in the project is executed. The resolver uses pip's own algorithm (`resolvelib`) on PyPI metadata only, because installing a suspicious package to analyze it would run its code. Only library names and versions leave the computer, to PyPI and OSV.
+Nothing in the project is executed. The resolver uses pip's own algorithm (`resolvelib`) on PyPI metadata only, because installing a suspicious package to analyze it would run its code. Only library names and versions leave the computer, to PyPI, the npm registry and OSV. npm is only asked about libraries involved in a blocked upgrade, to find the version that unblocks it, and about those whose fix is a pre-release, to find a stable one. If there is none, the pre-release is suggested with a warning.
 
 ## GitHub and GitLab, cloud or self-hosted
 
@@ -143,9 +143,9 @@ Each token is only sent to its own server, and only over HTTPS. If the server us
 
 ## Internal packages
 
-Looking up `acme-billing` on PyPI reveals that it exists, which helps dependency confusion attacks. List your names under **Internal packages** on the home page, in `HUBTRACK_INTERNAL="acme-*,@acme/*,com.acme:*"` or in `scan --internal`. They stay in the graph as "Not checked" and are never sent to PyPI or OSV.
+Looking up `acme-billing` on PyPI reveals that it exists, which helps dependency confusion attacks. List your names under **Internal packages** on the home page, in `HUBTRACK_INTERNAL="acme-*,@acme/*,com.acme:*"` or in `scan --internal`. They stay in the graph as "Not checked" and are never sent to PyPI, npm or OSV.
 
-`HUBTRACK_PYPI_URL` replaces `https://pypi.org/pypi`. The mirror must offer PyPI's JSON API (`/{package}/json`) without a login. A mirror that only has the Simple API is not enough.
+`HUBTRACK_PYPI_URL` replaces `https://pypi.org/pypi`. The mirror must offer PyPI's JSON API (`/{package}/json`) without a login. A mirror that only has the Simple API is not enough. `HUBTRACK_NPM_URL` does the same for `https://registry.npmjs.org`.
 
 ## API
 
@@ -212,6 +212,8 @@ hubtrack scan . --fail-on high --json out.json # exit code 1 if anything is high
 - OSV only knows what has been published. Zero vulnerabilities does not prove a project is safe.
 - There are no user accounts, only one shared token. Without it, the server only accepts connections from the same computer.
 - `yarn.lock` and `pnpm-lock.yaml` must become an SBOM first (`npx @cyclonedx/cdxgen -o bom.json`).
+- `pubspec.lock` does not say which package requires which, so a Flutter or Dart project has no links between libraries and no blocked upgrades.
+- SBOMs from dotnet-CycloneDX can look flat: `-rs` links the root to almost every package, and the internal projects that `-ipr` adds have no purl, so they are skipped.
 - `HUBTRACK_OSV_URL` points to an internal OSV mirror, and `HUBTRACK_HOME` changes the data folder.
 
 ## Tests

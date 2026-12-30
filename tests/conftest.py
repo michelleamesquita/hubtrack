@@ -22,12 +22,17 @@ def advisory(ident, package, events, ecosystem="PyPI", **extra):
 class FakeHttp:
     """`packages`: {name: {version: [requirements]}}. `advisories`: records in OSV format."""
 
-    def __init__(self, packages, advisories=()):
+    def __init__(self, packages, advisories=(), npm=None):
+        self.npm = npm or {}  # {name: {version: {dependency: constraint}}}
         self.packages, self.advisories = packages, {a["id"]: a for a in advisories}
         self.fail = False
 
-    def get_json(self, url, *, key=None, max_age=None, trim=None):
+    def get_json(self, url, *, key=None, max_age=None, trim=None, headers=None):
         parts = url.split("/")
+        if "registry.npmjs.org" in url:
+            self.asked = [*getattr(self, "asked", []), parts[-1]]
+            found = self.npm.get(parts[-1].replace("%2F", "/"))
+            return found and trim({"versions": {v: {"dependencies": d} for v, d in found.items()}})
         if "/v1/vulns/" in url:
             return self.advisories[parts[-1]]
         name, version = (parts[-3], parts[-2]) if "/pypi/" in url and parts[-3] != "pypi" else (parts[-2], None)

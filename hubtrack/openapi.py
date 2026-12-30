@@ -151,7 +151,7 @@ def document(closed: bool) -> dict:
                                                                                 description="SIS simulation. Takes a few seconds the first time.", parameters=[_query("blocks", FLAG, "true (default): a fixed library leaves the network, as in the paper. false: it only stops being a source")])},
         "/settings": {
             "get": _operation("Settings", "Read settings", _json(_ref("Settings"), "Settings. Tokens are never shown"), errors=()),
-            "put": _operation("Settings", "Set internal packages", _json(_ref("Settings"), "Saved"), description="Names or `*` patterns that are never sent to PyPI or OSV.",
+            "put": _operation("Settings", "Set internal packages", _json(_ref("Settings"), "Saved"), description="Names or `*` patterns that are never sent to PyPI, npm or OSV.",
                               body=json_body(_object(["internal"], internal=_with(_array(TEXT), "Patterns", example=["acme-*", "@acme/*", "com.acme:*"])))),
         },
     }

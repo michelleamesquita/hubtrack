@@ -106,7 +106,8 @@ function libMatch(n) {
 }
 const inQueue = (n) => n.vulns.length && libMatch(n) && n.vulns.some(vulnMatch);
 const matches = (n) => (vulnFiltered() ? inQueue(n) : libMatch(n));
-const byStrategy = (a, b) => b.malicious - a.malicious || b[strategy] - a[strategy] || b.score - a.score || b.dependents - a.dependents || a.name.localeCompare(b.name);
+/** Same order as rank() in network.py. */
+const byStrategy = (a, b) => b.malicious - a.malicious || b[strategy] - a[strategy] || b.dependents - a.dependents || b.score - a.score || a.name.localeCompare(b.name);
 const queue = () => S.project.scan.nodes.filter(inQueue).sort(byStrategy);
 const risk = (n) => n.vulns.reduce((sum, v) => sum + RISK[v.level], 0);
 
@@ -144,15 +145,21 @@ const toggle = (id) => changePlan(S.plan.includes(id) ? S.plan.filter((i) => i !
 const planButton = (n, cls = "small") => button(S.plan.includes(n.id) ? "Remove" : "Add to plan", (e) => { e.stopPropagation(); toggle(n.id); }, cls, { "aria-label": `${S.plan.includes(n.id) ? "Remove from plan" : "Add to plan"}: ${n.name} ${n.version}` });
 
 const tags = (n) => [n.malicious && h("span", { class: "tag mal" }, "Malware"), n.removed && !n.malicious && h("span", { class: "tag mal" }, "Removed from PyPI"), n.ai && h("span", { class: "tag ai", title: AI[n.ai] }, "AI"), n.internal && h("span", { class: "tag", title: "Never looked up on PyPI or OSV" }, "Internal, not checked"), n.dev && h("span", { class: "tag" }, "dev")];
-const nextStep = (n) => n.malicious ? "Compromised, remove now" : !n.fix ? "No fix published" : blockers(n).length ? `Blocked by ${blockers(n)[0].name}${blockers(n).length > 1 ? ` and ${blockers(n).length - 1} more` : ""}` : `Upgrade to ${n.fix.version}`;
+const nextStep = (n) => n.malicious ? "Compromised, remove now" : !n.fix ? "No fix published" : blockers(n).length ? `Blocked by ${blockers(n)[0].name}${blockers(n).length > 1 ? ` and ${blockers(n).length - 1} more` : ""}` : `Upgrade to ${n.fix.version}${n.fix.prerelease ? " (pre-release)" : ""}`;
+/** Generated file -> the one people edit. Keep in step with EDIT in plan.py. */
+const EDIT = { "package-lock.json": "package.json", "npm-shrinkwrap.json": "package.json", "pubspec.lock": "pubspec.yaml", "Pipfile.lock": "Pipfile", "uv.lock": "pyproject.toml", "poetry.lock": "pyproject.toml", "pdm.lock": "pyproject.toml" };
+const where = (n) => [...new Set(n.files.map((path) => {
+  const cut = path.lastIndexOf("/") + 1, base = path.slice(cut);
+  return EDIT[base] ? path.slice(0, cut) + EDIT[base] : /\.json$/i.test(base) ? `the project that generated ${path}` : path;
+}))].join(", ") || "your manifest";
 function advice(n) {
   const stuck = blockers(n);
   if (n.malicious) return h("div", { class: "advice bad" }, h("b", {}, "Compromised release. "), "Remove it now and rotate every secret in the environments where it ran: tokens, API keys, SSH and cloud.", n.fix ? ` Then upgrade to ${n.fix.version}, which has no known malware.` : " No clean version to suggest.");
   if (!n.fix) return h("div", { class: "advice bad" }, h("b", {}, "No fixed version published. "), "Replace the library, or mitigate the listed CWE in your code.");
-  const extra = [n.fix.remaining.length ? ` Still open: ${n.fix.remaining.join(", ")}.` : "", n.fix.python ? ` This version requires Python ${n.fix.python} and the scan assumed ${S.project.scan.python}.` : ""].join("");
+  const extra = [n.fix.remaining.length ? ` Still open: ${n.fix.remaining.join(", ")}.` : "", n.fix.python ? ` This version requires Python ${n.fix.python} and the scan assumed ${S.project.scan.python}.` : "", n.fix.prerelease ? ` ${n.fix.version} is a pre-release: test it before using it in production.` : ""].join("");
   if (stuck.length) return h("div", { class: "advice warn" }, h("b", {}, `To reach ${n.fix.version}, first upgrade what blocks it:`),
-    stuck.map((b) => h("div", {}, `${b.name} ${b.version} requires ${b.spec}. `, b.own_fix ? h("button", { class: "link", type: "button", onclick: () => changePlan([...S.plan, b.id]) }, `Adding ${b.name} to the plan resolves it`) : b.unlock ? `Version ${b.unlock} resolves it.` : n.ecosystem === "PyPI" ? "Not even its latest version accepts it." : "Check whether it has a newer version.")), extra);
-  return h("div", { class: "advice" }, h("b", {}, `Upgrade to ${n.fix.version} (${n.fix.jump}). `), n.direct ? `Change it in ${n.files.join(", ") || "your manifest"}.` : n.fix.blocked.length ? `Transitive, unblocked by ${n.fix.blocked.map((b) => b.name).join(", ")}, already in the plan.` : "Transitive, and every parent accepts this version.", extra);
+    stuck.map((b) => h("div", {}, `${b.name} ${b.version} requires ${b.spec}. `, b.own_fix ? h("button", { class: "link", type: "button", onclick: () => changePlan([...S.plan, b.id]) }, `Adding ${b.name} to the plan resolves it`) : b.unlock ? `Version ${b.unlock} resolves it.` : b.checked || n.ecosystem === "PyPI" ? "No stable version of it accepts the fix yet." : "Check whether it has a newer version.")), extra);
+  return h("div", { class: "advice" }, h("b", {}, `Upgrade to ${n.fix.version} (${n.fix.jump}). `), n.direct ? `Change it in ${where(n)}.` : n.fix.blocked.length ? `Transitive, unblocked by ${n.fix.blocked.map((b) => b.name).join(", ")}, already in the plan.` : n.ecosystem === "Pub" ? `Transitive: run dart pub upgrade ${n.name} and check that it reaches this version.` : "Transitive, and every parent accepts this version.", extra);
 }
 
 /* ------------------------------------------------------------ icons */

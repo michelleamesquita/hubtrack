@@ -45,6 +45,18 @@ def upload(client, text=b"requests==2.22.0\n", **fields):
     return client.post(f"{V1}/projects", data={"files": (io.BytesIO(text), "requirements.txt"), **fields})
 
 
+@pytest.mark.parametrize("path,content,want", [
+    ("package-lock.json", {"name": "shop-web", "packages": {"node_modules/a": {"version": "1.0.0"}}}, "shop-web"),
+    ("package-lock.json", {"packages": {"node_modules/a": {"version": "1.0.0"}}}, "package-lock"),
+    ("bom.json", {"bomFormat": "CycloneDX", "metadata": {"component": {"name": "ShopApi"}}, "components": [{"purl": "pkg:nuget/A@1.0.0"}]}, "ShopApi"),
+    ("folder/package-lock.json", {"name": "shop-web", "packages": {"node_modules/a": {"version": "1.0.0"}}}, "folder"),
+])
+def test_loose_file_uses_the_name_inside_it(make, path, content, want):
+    client = make()
+    job = wait(client, client.post(f"{V1}/projects", data={"files": (io.BytesIO(json.dumps(content).encode()), path)}))
+    assert job["status"] == "done" and client.get(f"{V1}/projects").json["projects"][0]["name"] == want
+
+
 def test_guards(make):
     client = make()
     assert client.get(f"{V1}/projects").status_code == 200
